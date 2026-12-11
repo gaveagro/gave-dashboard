@@ -90,7 +90,7 @@ const AgromonitoringMonitor: React.FC<AgromonitoringMonitorProps> = ({
                 </Badge>
               )}
               <Badge variant={polygon ? 'default' : 'secondary'} className="text-[10px]">
-                {polygon ? t('monitoring.connected') : t('monitoring.demo')}
+                {polygon ? t('monitoring.connected') : t('monitoring.noData')}
               </Badge>
               <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
             </div>
@@ -158,14 +158,14 @@ const AgromonitoringMonitor: React.FC<AgromonitoringMonitorProps> = ({
                       <div className="rounded-lg border bg-muted/20 p-4 text-center">
                         <p className="text-xs text-muted-foreground">{t('monitoring.soilTemp')}</p>
                         <p className="text-2xl font-bold">
-                          {weatherData?.soil_temperature?.toFixed(1) ?? '22.4'}
+                          {weatherData?.soil_temperature?.toFixed(1) ?? '—'}
                           <span className="text-sm font-normal ml-1">°C</span>
                         </p>
                       </div>
                       <div className="rounded-lg border bg-muted/20 p-4 text-center">
                         <p className="text-xs text-muted-foreground">{t('monitoring.soilHumidity')}</p>
                         <p className="text-2xl font-bold">
-                          {weatherData?.soil_moisture?.toFixed(0) ?? '48'}
+                          {weatherData?.soil_moisture?.toFixed(0) ?? '—'}
                           <span className="text-sm font-normal ml-1">%</span>
                         </p>
                       </div>

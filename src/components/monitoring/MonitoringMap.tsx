@@ -1,104 +1,161 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { MapPin } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { ensureLeafletDefaultIcon, escapeHtml, normalizeGeoJson, plotPinIcon, toLatLng } from '@/lib/mapUtils';
 
-interface MonitoringMapProps {
-  plots?: any[];
+export interface OverviewPlot {
+  id: string;
+  name: string;
+  location?: string | null;
+  area?: number | string | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
 }
 
-const MonitoringMap: React.FC<MonitoringMapProps> = ({ plots = [] }) => {
+interface MonitoringMapProps {
+  plots?: OverviewPlot[];
+  /** plot_id -> GeoJSON boundary, drawn when the map is zoomed in */
+  polygons?: Record<string, unknown>;
+  selectedId?: string | null;
+  onSelectPlot?: (plotId: string) => void;
+  /** Demo accounts: cap zoom so exact locations aren't exposed */
+  approximate?: boolean;
+  title?: string;
+  heightClass?: string;
+}
+
+const EMPTY_POLYGONS: Record<string, unknown> = {};
+const ESRI_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const ESRI_PLACES = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
+
+const MonitoringMap: React.FC<MonitoringMapProps> = ({
+  plots = [],
+  polygons = EMPTY_POLYGONS,
+  selectedId = null,
+  onSelectPlot,
+  approximate = false,
+  title,
+  heightClass = 'h-[400px]',
+}) => {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const markersRef = useRef<Map<string, L.Marker>>(new Map());
+  const [ready, setReady] = useState(false);
   const { t } = useLanguage();
+  const onSelectRef = useRef(onSelectPlot);
+  onSelectRef.current = onSelectPlot;
+
+  const located = plots.filter((p) => toLatLng(p.latitude, p.longitude));
+  const missing = plots.length - located.length;
 
   useEffect(() => {
     if (!mapContainer.current || mapRef.current) return;
-
-    // Default center: San Luis Potosí, Mexico (Huasteca region)
-    const defaultCenter: [number, number] = [22.15, -98.95];
-
+    ensureLeafletDefaultIcon();
     const map = L.map(mapContainer.current, {
-      center: defaultCenter,
+      center: [22.0, -99.6], // Huasteca / Altiplano potosino
       zoom: 8,
       zoomControl: true,
+      scrollWheelZoom: false,
+      maxZoom: approximate ? 10 : 19,
     });
-
-    // Esri satellite tiles
-    L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      {
-        attribution: 'Tiles &copy; Esri',
-        maxZoom: 18,
-      }
-    ).addTo(map);
-
-    // Labels overlay
-    L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 18 }
-    ).addTo(map);
-
+    L.tileLayer(ESRI_IMAGERY, { attribution: 'Tiles &copy; Esri', maxZoom: 19, maxNativeZoom: 18 }).addTo(map);
+    L.tileLayer(ESRI_PLACES, { maxZoom: 19, maxNativeZoom: 18 }).addTo(map);
     mapRef.current = map;
-
+    setReady(true);
+    const ro = new ResizeObserver(() => map.invalidateSize());
+    ro.observe(mapContainer.current);
     return () => {
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
+      markersRef.current.clear();
+      setReady(false);
     };
-  }, []);
+  }, [approximate]);
 
-  // Add/update plot markers when plots change
+  // Markers + boundaries
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !plots?.length) return;
-
-    const markers: L.Marker[] = [];
-    const validCoords: [number, number][] = [];
+    if (!map || !ready) return;
+    const layers: L.Layer[] = [];
+    markersRef.current.clear();
+    const coords: [number, number][] = [];
 
     plots.forEach((plot) => {
-      const lat = Number(plot.latitude);
-      const lng = Number(plot.longitude);
-      if (!isFinite(lat) || !isFinite(lng)) return;
+      const pos = toLatLng(plot.latitude, plot.longitude);
+      if (!pos) return;
+      coords.push(pos);
 
-      validCoords.push([lat, lng]);
+      if (!approximate) {
+        const geo = normalizeGeoJson(polygons[plot.id]);
+        if (geo) {
+          layers.push(
+            L.geoJSON(geo, {
+              style: { color: 'hsl(142 76% 46%)', weight: 2, fillOpacity: 0.12 },
+            })
+              .on('click', () => onSelectRef.current?.(plot.id))
+              .addTo(map)
+          );
+        }
+      }
 
-      const marker = L.marker([lat, lng])
-        .addTo(map)
-        .bindPopup(
-          `<strong>${plot.name}</strong><br/>${plot.location || ''}<br/>${plot.area ? plot.area + ' ha' : ''}`
-        );
-      markers.push(marker);
+      const area = plot.area != null && plot.area !== '' ? `${Number(plot.area).toLocaleString()} ha` : '';
+      const marker = L.marker(pos, { icon: plotPinIcon(plot.name, { active: plot.id === selectedId }), title: plot.name, riseOnHover: true })
+        .bindTooltip(
+          `<strong>${escapeHtml(plot.name)}</strong>${plot.location ? `<br/>${escapeHtml(plot.location)}` : ''}${area ? `<br/>${escapeHtml(area)}` : ''}`,
+          { direction: 'top', offset: [0, -30] }
+        )
+        .on('click', () => onSelectRef.current?.(plot.id))
+        .addTo(map);
+      markersRef.current.set(plot.id, marker);
+      layers.push(marker);
     });
 
-    if (validCoords.length > 0) {
-      map.fitBounds(L.latLngBounds(validCoords).pad(0.3));
+    if (coords.length > 0) {
+      map.fitBounds(L.latLngBounds(coords).pad(0.15), { maxZoom: approximate ? 9 : 14 });
     }
 
-    return () => {
-      markers.forEach((m) => m.remove());
-    };
-  }, [plots]);
+    return () => layers.forEach((l) => l.remove());
+    // selectedId handled in its own effect to avoid refitting on every selection
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plots, polygons, approximate, ready]);
+
+  // Highlight the selected plot
+  useEffect(() => {
+    markersRef.current.forEach((marker, id) => {
+      const plot = plots.find((p) => p.id === id);
+      if (!plot) return;
+      marker.setIcon(plotPinIcon(plot.name, { active: id === selectedId }));
+      if (id === selectedId) marker.setZIndexOffset(1000);
+      else marker.setZIndexOffset(0);
+    });
+  }, [selectedId, plots]);
 
   return (
     <Card className="w-full">
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
-            🌍 {t('monitoring.plotsOverview')}
+            <MapPin className="h-4 w-4 text-primary" />
+            {title ?? t('monitoring.plotsOverview')}
           </CardTitle>
-          <Badge variant="outline" className="text-green-600 border-green-600">
-            <div className="w-2 h-2 bg-green-500 rounded-full mr-1 animate-pulse"></div>
-            {plots?.length || 0} {t('nav.plots')}
+          <Badge variant="outline" className="text-primary border-primary">
+            {located.length} {t('nav.plots')}
           </Badge>
         </div>
+        {(onSelectPlot || missing > 0) && (
+          <p className="text-xs text-muted-foreground">
+            {onSelectPlot ? t('map.overviewHint') : ''}
+            {missing > 0 ? `${onSelectPlot ? ' · ' : ''}${missing} ${t('map.noCoordinates').toLowerCase()}` : ''}
+          </p>
+        )}
       </CardHeader>
-      <CardContent className="p-4">
-        <div
-          ref={mapContainer}
-          className="w-full h-[400px] rounded-lg overflow-hidden"
-        />
+      <CardContent className="p-4 pt-2">
+        <div ref={mapContainer} className={`w-full ${heightClass} rounded-lg overflow-hidden`} />
       </CardContent>
     </Card>
   );

@@ -132,3 +132,60 @@ All colors MUST be HSL.
     @apply bg-background text-foreground;
   }
 }
+/* Leaflet plot pins (see src/lib/mapUtils.ts) */
+.gave-plot-pin {
+  background: transparent;
+  border: none;
+}
+.gave-plot-pin__wrap {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+}
+.gave-plot-pin__pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font: 600 12px/1.2 system-ui, -apple-system, sans-serif;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+  border: 1px solid hsl(var(--border));
+  transition: transform 120ms ease;
+}
+.gave-plot-pin__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+}
+.gave-plot-pin__tip {
+  width: 10px;
+  height: 10px;
+  margin-top: -6px;
+  transform: rotate(45deg);
+  background: hsl(var(--background));
+  border-right: 1px solid hsl(var(--border));
+  border-bottom: 1px solid hsl(var(--border));
+}
+.gave-plot-pin__wrap:hover .gave-plot-pin__pill,
+.gave-plot-pin__wrap.is-active .gave-plot-pin__pill {
+  transform: scale(1.06);
+}
+.gave-plot-pin__wrap.is-active .gave-plot-pin__pill,
+.gave-plot-pin__wrap.is-active .gave-plot-pin__tip {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  border-color: hsl(var(--primary));
+}
+.gave-plot-pin__wrap.is-active .gave-plot-pin__dot {
+  background: hsl(var(--primary-foreground));
+}
