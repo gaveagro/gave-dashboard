@@ -313,6 +313,17 @@ const translations = {
     'map.fullscreen': 'Pantalla completa',
     'map.exitFullscreen': 'Salir de pantalla completa',
     'map.loadingOnScroll': 'Mapa se carga al hacer scroll…',
+    'map.recenter': 'Centrar en la parcela',
+    'map.approximate': 'Ubicación aproximada',
+    'map.tilesError': 'No se pudieron cargar algunas imágenes del mapa',
+    'map.overviewTitle': 'Mapa de parcelas',
+    'map.overviewHint': 'Toca una parcela para ver su detalle',
+    'map.noCoordinates': 'Sin coordenadas',
+    'monitoring.noSatelliteYet': 'Aún no hay lecturas satelitales para esta parcela. Se mostrarán aquí en cuanto se sincronicen.',
+    'monitoring.noWeatherYet': 'Aún no hay lecturas meteorológicas para esta parcela.',
+    'monitoring.noData': 'Sin datos',
+    'monitoring.connectedPlots': 'Parcelas con monitoreo satelital',
+    'monitoring.totalArea': 'Superficie total',
   },
   en: {
     // Navigation
@@ -638,6 +649,17 @@ const translations = {
     'map.fullscreen': 'Fullscreen',
     'map.exitFullscreen': 'Exit fullscreen',
     'map.loadingOnScroll': 'Map loads on scroll…',
+    'map.recenter': 'Center on plot',
+    'map.approximate': 'Approximate location',
+    'map.tilesError': 'Some map imagery could not be loaded',
+    'map.overviewTitle': 'Plots map',
+    'map.overviewHint': 'Tap a plot to see its details',
+    'map.noCoordinates': 'No coordinates',
+    'monitoring.noSatelliteYet': 'No satellite readings for this plot yet. They will appear here once synced.',
+    'monitoring.noWeatherYet': 'No weather readings for this plot yet.',
+    'monitoring.noData': 'No data',
+    'monitoring.connectedPlots': 'Plots with satellite monitoring',
+    'monitoring.totalArea': 'Total area',
   }
 };
 

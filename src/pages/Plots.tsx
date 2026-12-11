@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -16,6 +16,7 @@ import PhotoModal from '@/components/PhotoModal';
 import AgromonitoringMonitor from '@/components/monitoring/AgromonitoringMonitor';
 import EnvironmentalImpactCard from '@/components/monitoring/EnvironmentalImpactCard';
 import PlotMap from '@/components/PlotMap';
+import MonitoringMap from '@/components/monitoring/MonitoringMap';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { getMonitoringDataForPlots } from '@/lib/agromonitoring';
 import { getMaturationRange, harvestWindow, formatHarvestYears, isEspadin, maturationProgress } from '@/lib/maturation';
@@ -27,6 +28,8 @@ const Plots = () => {
   const { t } = useLanguage();
   const queryClient = useQueryClient();
   const [selectedPhoto, setSelectedPhoto] = useState<{ url: string; description?: string; year?: number } | null>(null);
+  const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
+  const isDemoUser = profile?.role === 'demo' || isDemoMode;
 
   // Optimized query with select only needed fields
   const { data: plots, isLoading } = useQuery({
@@ -94,6 +97,31 @@ const Plots = () => {
     staleTime: 10 * 60 * 1000, // 10 min
     gcTime: 30 * 60 * 1000,
   });
+
+  const polygonsByPlot = useMemo(() => {
+    const out: Record<string, unknown> = {};
+    for (const [plotId, m] of Object.entries(monitoringByPlot ?? {})) {
+      if (m?.polygon?.geo_json) out[plotId] = m.polygon.geo_json;
+    }
+    return out;
+  }, [monitoringByPlot]);
+
+  // Deep link from the dashboard map: /plots#plot-<id>
+  useEffect(() => {
+    const id = window.location.hash.startsWith('#plot-') ? window.location.hash.slice(6) : null;
+    if (!id || !plots?.some((p) => p.id === id)) return;
+    setSelectedPlotId(id);
+    const timer = window.setTimeout(
+      () => document.getElementById(`plot-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+      150
+    );
+    return () => window.clearTimeout(timer);
+  }, [plots]);
+
+  const selectPlot = (plotId: string) => {
+    setSelectedPlotId(plotId);
+    document.getElementById(`plot-${plotId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const deletePlotMutation = useMutation({
     mutationFn: async (plotId: string) => {
@@ -343,6 +371,19 @@ const Plots = () => {
         </p>
       </div>
 
+      {/* Portfolio map: every plot at a glance, click to jump to its card */}
+      {plots && plots.length > 0 && (
+        <MonitoringMap
+          plots={plots}
+          polygons={polygonsByPlot}
+          selectedId={selectedPlotId}
+          onSelectPlot={selectPlot}
+          approximate={isDemoUser}
+          title={t('map.overviewTitle')}
+          heightClass="h-[320px] md:h-[420px]"
+        />
+      )}
+
       {/* Single column layout for better mobile experience and map prominence */}
       <div className="grid grid-cols-1 gap-4 md:gap-6">
         {plots?.map((plot) => {
@@ -353,7 +394,11 @@ const Plots = () => {
           const plotSpecies = getPlotSpecies(plot.id);
           
           return (
-            <Card key={plot.id} className="overflow-hidden">
+            <Card
+              key={plot.id}
+              id={`plot-${plot.id}`}
+              className={`overflow-hidden scroll-mt-4 transition-shadow ${selectedPlotId === plot.id ? 'ring-2 ring-primary' : ''}`}
+            >
               <CardHeader>
                 <div className="flex justify-between items-start">
                   <div>
@@ -371,7 +416,11 @@ const Plots = () => {
                       <Button
                         variant="destructive"
                         size="sm"
-                        onClick={() => deletePlotMutation.mutate(plot.id)}
+                        onClick={() => {
+                          if (window.confirm(`¿Eliminar la parcela "${plot.name}" y todas sus fotos? Esta acción no se puede deshacer.`)) {
+                            deletePlotMutation.mutate(plot.id);
+                          }
+                        }}
                         disabled={deletePlotMutation.isPending}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -457,7 +506,7 @@ const Plots = () => {
                 </div>
 
                 {/* Mapa de ubicación */}
-                {plot.latitude && plot.longitude && (
+                {plot.latitude != null && plot.longitude != null && (
                   <div className="pt-4 border-t">
                     <div className="flex items-center gap-2 mb-4">
                       <MapPin className="h-4 w-4 text-primary" />
@@ -470,7 +519,8 @@ const Plots = () => {
                         name={plot.name}
                         plotId={plot.id}
                         polygon={monitoringByPlot?.[plot.id]?.polygon || null}
-                        satelliteHistory={monitoringByPlot?.[plot.id]?.history || []}
+                        satelliteHistory={monitoringByPlot?.[plot.id]?.history}
+                        approximate={isDemoUser}
                       />
                     </div>
                   </div>

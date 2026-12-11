@@ -52,26 +52,21 @@ const AgromonitoringWeather: React.FC<AgromonitoringWeatherProps> = ({
     );
   }
 
-  // Generate demo data if no real data
-  const now = new Date();
-  const seasonalFactor = Math.sin((now.getMonth() / 12) * 2 * Math.PI);
-  const dailyFactor = Math.sin((now.getHours() / 24) * 2 * Math.PI);
+  if (!weatherData) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">{t('monitoring.weatherData')}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground">{t('monitoring.noWeatherYet')}</p>
+        </CardContent>
+      </Card>
+    );
+  }
 
-  const demoData = !weatherData ? {
-    temperature_celsius: 24 + 8 * seasonalFactor + 4 * dailyFactor + (Math.random() - 0.5) * 3,
-    humidity_percent: 65 + 15 * Math.sin(seasonalFactor + Math.PI/2) + (Math.random() - 0.5) * 10,
-    wind_speed_kmh: 8 + Math.random() * 12,
-    pressure_hpa: 1013 + (Math.random() - 0.5) * 20,
-    precipitation_mm: Math.random() > 0.8 ? Math.random() * 5 : 0,
-    soil_temperature: 22 + 6 * seasonalFactor + 2 * dailyFactor + (Math.random() - 0.5) * 2,
-    soil_moisture: 45 + 20 * Math.sin(seasonalFactor + Math.PI/4) + (Math.random() - 0.5) * 8,
-    cloud_coverage: Math.random() * 50,
-    weather_description: null,
-    measurement_date: new Date().toISOString().split('T')[0]
-  } : null;
-
-  const data = weatherData || demoData;
-  const isDemo = !weatherData;
+  const data = weatherData;
+  const isDemo = false;
 
   const metrics = [
     {

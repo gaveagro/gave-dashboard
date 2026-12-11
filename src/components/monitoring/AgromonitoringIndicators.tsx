@@ -59,20 +59,22 @@ const AgromonitoringIndicators: React.FC<AgromonitoringIndicatorsProps> = ({
     );
   }
 
-  // Generate demo data if no real data
-  const demoData = !satelliteData ? {
-    ndvi_mean: 0.65 + (Math.random() - 0.5) * 0.2,
-    ndvi_min: 0.45,
-    ndvi_max: 0.82,
-    evi_mean: 0.55 + (Math.random() - 0.5) * 0.15,
-    ndwi_mean: -0.15 + (Math.random() - 0.5) * 0.1,
-    cloud_coverage: Math.random() * 30,
-    measurement_date: new Date().toISOString().split('T')[0],
-    satellite_image_url: null
-  } : null;
+  // Never show invented numbers to investors: explicit empty state instead
+  if (!satelliteData) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">{t('monitoring.vegetationIndices')}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground">{t('monitoring.noSatelliteYet')}</p>
+        </CardContent>
+      </Card>
+    );
+  }
 
-  const data = satelliteData || demoData;
-  const isDemo = !satelliteData;
+  const data = satelliteData;
+  const isDemo = false;
 
   const indicators = [
     {

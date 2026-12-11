@@ -1,60 +1,68 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Layers, Maximize2, Minimize2, Map as MapIcon, Mountain } from 'lucide-react';
+import { Layers, Maximize2, Minimize2, Map as MapIcon, Mountain, Crosshair } from 'lucide-react';
 import NDVITimeSlider from '@/components/monitoring/NDVITimeSlider';
 import { AgromonitoringData, AgromonitoringPolygon } from '@/lib/agromonitoring';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { ensureLeafletDefaultIcon, escapeHtml, normalizeGeoJson, plotPinIcon, toLatLng } from '@/lib/mapUtils';
 
 interface PlotMapProps {
-  latitude: number;
-  longitude: number;
+  latitude: number | string | null;
+  longitude: number | string | null;
   name: string;
   plotId?: string;
   polygon?: AgromonitoringPolygon | null;
   satelliteHistory?: AgromonitoringData[];
+  /** Hide the exact location (demo accounts): no pin, coarse zoom. */
+  approximate?: boolean;
 }
 
 type BaseLayer = 'satellite' | 'street' | 'hybrid';
+
+const ESRI_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const ESRI_PLACES = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
+const ESRI_ROADS = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+const OSM = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const APPROX_RADIUS_M = 2500;
+const EMPTY_HISTORY: AgromonitoringData[] = [];
 
 const PlotMap: React.FC<PlotMapProps> = ({
   latitude,
   longitude,
   name,
-  plotId,
   polygon,
-  satelliteHistory = [],
+  satelliteHistory = EMPTY_HISTORY,
+  approximate = false,
 }) => {
   const { t } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
-  const wrapperRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const baseLayerRef = useRef<L.TileLayer | null>(null);
-  const labelsLayerRef = useRef<L.TileLayer | null>(null);
-  const polygonLayerRef = useRef<L.GeoJSON | null>(null);
+  const baseLayerRef = useRef<L.Layer | null>(null);
+  const featureLayerRef = useRef<L.Layer | null>(null);
+  const polygonBoundsRef = useRef<L.LatLngBounds | null>(null);
   const overlayLayerRef = useRef<L.ImageOverlay | null>(null);
 
   const [visible, setVisible] = useState(false);
-  const [baseLayer, setBaseLayer] = useState<BaseLayer>('satellite');
+  const [mapReady, setMapReady] = useState(false);
+  const [baseLayer, setBaseLayer] = useState<BaseLayer>('hybrid');
   const [fullscreen, setFullscreen] = useState(false);
-  const [activeFrame, setActiveFrame] = useState<AgromonitoringData | null>(
-    satelliteHistory[satelliteHistory.length - 1] ?? null
-  );
+  const [tilesFailed, setTilesFailed] = useState(false);
+  const [activeFrame, setActiveFrame] = useState<AgromonitoringData | null>(null);
+
+  const position = useMemo(() => toLatLng(latitude, longitude), [latitude, longitude]);
+  const geo = useMemo(() => (approximate ? null : normalizeGeoJson(polygon?.geo_json)), [polygon, approximate]);
 
   // Lazy mount: only init the map once the card scrolls into view
   useEffect(() => {
-    if (!containerRef.current) return;
-    if (visible) return;
+    if (!containerRef.current || visible) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setVisible(true);
-            observer.disconnect();
-            break;
-          }
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
         }
       },
       { rootMargin: '200px' }
@@ -63,137 +71,157 @@ const PlotMap: React.FC<PlotMapProps> = ({
     return () => observer.disconnect();
   }, [visible]);
 
-  const buildBaseLayer = useCallback((kind: BaseLayer) => {
-    if (kind === 'street') {
-      return L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 19,
-      });
-    }
-    return L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      { attribution: 'Tiles &copy; Esri', maxZoom: 19 }
-    );
-  }, []);
-
-  // Initialize map after lazy mount
+  // Initialize map once
   useEffect(() => {
     if (!visible || !containerRef.current || mapRef.current) return;
-
-    const validLat = Number.isFinite(latitude) ? latitude : 21.73;
-    const validLng = Number.isFinite(longitude) ? longitude : -99.13;
-
+    ensureLeafletDefaultIcon();
     const map = L.map(containerRef.current, {
-      center: [validLat, validLng],
-      zoom: 16,
+      center: position ?? [21.98, -99.5],
+      zoom: position ? 15 : 7,
       zoomControl: true,
+      scrollWheelZoom: false, // don't hijack page scroll; ctrl/cmd + wheel or buttons still zoom
     });
-    mapRef.current = map;
-
-    // Base + labels
-    baseLayerRef.current = buildBaseLayer('satellite').addTo(map);
-    labelsLayerRef.current = L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 19 }
-    ).addTo(map);
-
-    // Scale bar
     L.control.scale({ imperial: false, metric: true }).addTo(map);
+    mapRef.current = map;
+    setMapReady(true);
 
-    // Polygon overlay if available
-    const geo = polygon?.geo_json as any;
-    if (geo && (geo.geometry || geo.type === 'Polygon')) {
-      try {
-        const layer = L.geoJSON(geo, {
-          style: {
-            color: 'hsl(142 76% 36%)',
-            weight: 2,
-            opacity: 0.9,
-            fillColor: 'hsl(142 76% 45%)',
-            fillOpacity: 0.18,
-          },
-        }).addTo(map);
-        polygonLayerRef.current = layer;
-        try {
-          map.fitBounds(layer.getBounds(), { padding: [40, 40] });
-        } catch {/* empty */}
-      } catch (err) {
-        console.warn('PlotMap: failed to render polygon', err);
-      }
-    } else {
-      L.marker([validLat, validLng])
-        .bindPopup(
-          `<div style="padding:4px 6px"><strong>${name}</strong><br/><span style="font-size:11px;color:#666">${validLat.toFixed(4)}°, ${validLng.toFixed(4)}°</span></div>`
-        )
-        .addTo(map);
-    }
-
-    // Force size in case container was hidden
-    setTimeout(() => map.invalidateSize(), 100);
+    // The container can be resized (fullscreen, collapsibles, responsive grid)
+    const ro = new ResizeObserver(() => map.invalidateSize());
+    ro.observe(containerRef.current);
 
     return () => {
-      overlayLayerRef.current?.remove();
-      overlayLayerRef.current = null;
-      polygonLayerRef.current?.remove();
-      polygonLayerRef.current = null;
-      labelsLayerRef.current?.remove();
-      labelsLayerRef.current = null;
-      baseLayerRef.current?.remove();
-      baseLayerRef.current = null;
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
+      baseLayerRef.current = null;
+      featureLayerRef.current = null;
+      overlayLayerRef.current = null;
+      polygonBoundsRef.current = null;
+      setMapReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  // Swap base layer
+  // Base layer (satellite / hybrid / street)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    if (baseLayerRef.current) {
-      map.removeLayer(baseLayerRef.current);
-      baseLayerRef.current = null;
-    }
-    baseLayerRef.current = buildBaseLayer(baseLayer === 'street' ? 'street' : 'satellite').addTo(map);
+    if (!map || !mapReady) return;
+    if (baseLayerRef.current) map.removeLayer(baseLayerRef.current);
+    setTilesFailed(false);
 
-    // Hybrid = satellite + labels; Satellite-only = no labels; Street = no labels
-    if (labelsLayerRef.current) map.removeLayer(labelsLayerRef.current);
-    if (baseLayer === 'hybrid') {
-      labelsLayerRef.current = L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 19 }
-      ).addTo(map);
+    const onTileError = () => setTilesFailed(true);
+    let layer: L.Layer;
+    if (baseLayer === 'street') {
+      layer = L.tileLayer(OSM, { attribution: '&copy; OpenStreetMap contributors', maxZoom: 19 }).on('tileerror', onTileError);
     } else {
-      labelsLayerRef.current = null;
+      const imagery = L.tileLayer(ESRI_IMAGERY, {
+        attribution: 'Tiles &copy; Esri',
+        maxZoom: 19,
+        maxNativeZoom: 18,
+      }).on('tileerror', onTileError);
+      const parts: L.Layer[] = [imagery];
+      if (baseLayer === 'hybrid') {
+        parts.push(L.tileLayer(ESRI_ROADS, { maxZoom: 19, maxNativeZoom: 18 }));
+        parts.push(L.tileLayer(ESRI_PLACES, { maxZoom: 19, maxNativeZoom: 18 }));
+      }
+      layer = L.layerGroup(parts);
     }
-  }, [baseLayer, buildBaseLayer]);
+    layer.addTo(map);
+    baseLayerRef.current = layer;
+  }, [baseLayer, mapReady]);
 
-  // Render NDVI tile overlay for active frame
+  // Plot geometry: polygon when we have one, otherwise a pin (or an approximate circle).
+  // Re-runs when monitoring data arrives after the map was already mounted.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !polygonLayerRef.current) return;
+    if (!map || !mapReady) return;
+    featureLayerRef.current?.remove();
+    featureLayerRef.current = null;
+    polygonBoundsRef.current = null;
+
+    if (geo) {
+      try {
+        const layer = L.geoJSON(geo, {
+          style: {
+            color: 'hsl(142 76% 46%)',
+            weight: 2.5,
+            opacity: 0.95,
+            fillColor: 'hsl(142 76% 45%)',
+            fillOpacity: 0.15,
+          },
+        }).bindTooltip(escapeHtml(name), { sticky: true });
+        layer.addTo(map);
+        featureLayerRef.current = layer;
+        const bounds = layer.getBounds();
+        if (bounds.isValid()) {
+          polygonBoundsRef.current = bounds;
+          map.fitBounds(bounds, { padding: [40, 40], maxZoom: 18 });
+          return;
+        }
+      } catch (err) {
+        console.warn('PlotMap: failed to render polygon', err);
+      }
+    }
+
+    if (!position) return;
+    if (approximate) {
+      featureLayerRef.current = L.circle(position, {
+        radius: APPROX_RADIUS_M,
+        color: 'hsl(142 76% 46%)',
+        weight: 1.5,
+        fillOpacity: 0.1,
+        dashArray: '4 4',
+      }).addTo(map);
+      map.setView(position, 12);
+      return;
+    }
+    featureLayerRef.current = L.marker(position, { icon: plotPinIcon(name), title: name })
+      .bindPopup(
+        `<div style="padding:2px 4px"><strong>${escapeHtml(name)}</strong><br/><span style="font-size:11px;color:#666">${position[0].toFixed(5)}°, ${position[1].toFixed(5)}°</span></div>`,
+        { offset: [0, -28] }
+      )
+      .addTo(map);
+    map.setView(position, 16);
+  }, [geo, position, name, approximate, mapReady]);
+
+  // NDVI image overlay for the active frame (only meaningful over a real polygon)
+  useEffect(() => {
+    const map = mapRef.current;
     overlayLayerRef.current?.remove();
     overlayLayerRef.current = null;
-    const tileUrl = activeFrame?.satellite_image_url;
-    if (!tileUrl) return;
-    try {
-      const bounds = polygonLayerRef.current.getBounds();
-      overlayLayerRef.current = L.imageOverlay(tileUrl, bounds, { opacity: 0.7 }).addTo(map);
-    } catch (err) {
-      console.warn('NDVI overlay failed', err);
-    }
-  }, [activeFrame]);
+    if (!map || !mapReady || !polygonBoundsRef.current) return;
+    const url = activeFrame?.satellite_image_url;
+    if (!url || /\{[xyz]\}/.test(url)) return; // tile templates can't be drawn as a single image
+    overlayLayerRef.current = L.imageOverlay(url, polygonBoundsRef.current, { opacity: 0.7 }).addTo(map);
+  }, [activeFrame, geo, mapReady]);
 
-  // Resize on fullscreen toggle
+  // Esc closes fullscreen; lock page scroll while it's open
   useEffect(() => {
-    if (!mapRef.current) return;
-    const id = window.setTimeout(() => mapRef.current?.invalidateSize(), 200);
-    return () => window.clearTimeout(id);
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFullscreen(false);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    mapRef.current?.scrollWheelZoom.enable();
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+      mapRef.current?.scrollWheelZoom.disable();
+    };
   }, [fullscreen]);
 
+  const recenter = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (polygonBoundsRef.current) map.fitBounds(polygonBoundsRef.current, { padding: [40, 40], maxZoom: 18 });
+    else if (position) map.setView(position, approximate ? 12 : 16);
+  }, [position, approximate]);
+
+  const hasHistory = !approximate && !!geo && satelliteHistory.length > 0;
+
   return (
-    <div ref={wrapperRef} className={fullscreen ? 'fixed inset-0 z-50 bg-background p-4 flex flex-col' : 'relative w-full'}>
-      <div className="relative w-full flex-1">
+    <div className={fullscreen ? 'fixed inset-0 z-50 bg-background p-4 flex flex-col' : 'relative w-full'}>
+      <div className={fullscreen ? 'relative w-full flex-1 min-h-0' : 'relative w-full'}>
         <div
           ref={containerRef}
           className={
@@ -201,6 +229,8 @@ const PlotMap: React.FC<PlotMapProps> = ({
               ? 'w-full h-full rounded-lg overflow-hidden border'
               : 'w-full h-64 md:h-80 lg:h-96 rounded-lg overflow-hidden border border-muted'
           }
+          role="region"
+          aria-label={`${t('plots.plotLocation')}: ${name}`}
         >
           {!visible && (
             <div className="w-full h-full flex items-center justify-center bg-muted/20 text-xs text-muted-foreground">
@@ -209,7 +239,6 @@ const PlotMap: React.FC<PlotMapProps> = ({
           )}
         </div>
 
-        {/* Layer toggle (top-right) */}
         {visible && (
           <Card className="absolute top-3 right-3 z-[1000] p-1 bg-background/95 backdrop-blur-sm shadow-md">
             <div className="flex gap-1">
@@ -225,11 +254,15 @@ const PlotMap: React.FC<PlotMapProps> = ({
                   className="h-7 px-2 text-[11px]"
                   onClick={() => setBaseLayer(opt.id)}
                   title={opt.label}
+                  aria-pressed={baseLayer === opt.id}
                 >
-                  <opt.icon className="h-3 w-3 mr-1" />
+                  <opt.icon className="h-3 w-3 md:mr-1" />
                   <span className="hidden md:inline">{opt.label}</span>
                 </Button>
               ))}
+              <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={recenter} title={t('map.recenter')}>
+                <Crosshair className="h-3 w-3" />
+              </Button>
               <Button
                 size="sm"
                 variant="ghost"
@@ -242,14 +275,25 @@ const PlotMap: React.FC<PlotMapProps> = ({
             </div>
           </Card>
         )}
-      </div>
 
-      {/* Time slider for satellite history */}
-      {visible && satelliteHistory.length > 0 && (
-        <div className="absolute bottom-3 left-3 right-3 z-[1000] md:left-auto md:right-3 md:w-80">
-          <NDVITimeSlider history={satelliteHistory} onFrameChange={setActiveFrame} />
-        </div>
-      )}
+        {visible && approximate && (
+          <div className="absolute top-3 left-14 z-[1000] rounded-md bg-background/90 px-2 py-1 text-[11px] text-muted-foreground shadow">
+            {t('map.approximate')}
+          </div>
+        )}
+
+        {visible && tilesFailed && (
+          <div className="absolute top-3 left-14 z-[1000] rounded-md bg-background/90 px-2 py-1 text-[11px] text-muted-foreground shadow">
+            {t('map.tilesError')}
+          </div>
+        )}
+
+        {hasHistory && (
+          <div className="absolute bottom-3 left-3 right-3 z-[1000] md:left-auto md:right-3 md:w-80">
+            <NDVITimeSlider history={satelliteHistory} onFrameChange={setActiveFrame} />
+          </div>
+        )}
+      </div>
     </div>
   );
 };
